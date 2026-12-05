@@ -1,0 +1,38 @@
+# LibreChat config for the on-call fire drill. Copy to your LibreChat folder as librechat.yaml.
+# The On-call and Chaos agents are LibreChat agents running on Mistral, using the MCP tools below.
+version: 1.3.19
+cache: true
+
+endpoints:
+  custom:
+    - name: 'Mistral'
+      apiKey: '${MISTRAL_API_KEY}'
+      baseURL: 'https://api.mistral.ai/v1'
+      models:
+        default: ['mistral-large-latest', 'mistral-small-latest']
+        fetch: false
+      titleConvo: true
+      titleModel: 'mistral-small-latest'
+      modelDisplayLabel: 'Mistral'
+      dropParams: ['stop', 'user', 'frequency_penalty', 'presence_penalty']
+
+    # Optional: the same two agents on Claude through the Claude Agent SDK (src/oncall/chat_bridge.py).
+    # - name: 'Fire drill'
+    #   apiKey: 'local-no-key'
+    #   baseURL: 'http://127.0.0.1:8766/v1'
+    #   models: { default: ['oncall', 'chaos'], fetch: false }
+    #   titleConvo: false
+    #   headers:
+    #     x-conversation-id: '{{LIBRECHAT_BODY_CONVERSATIONID}}'
+    #     x-librechat-user-id: '{{LIBRECHAT_USER_ID}}'
+
+# The on-call tools (src/oncall/mcp_server.py). LibreChat blocks private addresses unless listed here.
+mcpSettings:
+  allowedAddresses:
+    - '127.0.0.1:8765'
+mcpServers:
+  oncall:
+    type: streamable-http
+    url: http://127.0.0.1:8765/mcp
+    timeout: 300000   # investigate and options run LLM sub-agents; allow 5 minutes
+    serverInstructions: true

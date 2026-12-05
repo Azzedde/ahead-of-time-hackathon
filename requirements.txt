@@ -1,0 +1,9 @@
+clickhouse-connect>=0.8
+langfuse>=3.0
+python-dotenv>=1.0
+pandas>=2.2
+numpy>=1.26
+mistralai>=2.0        # default LLM provider
+mcp>=2.3              # MCP server for LibreChat
+# Only for scripts/compare_model_sizes.py (runs Timestral directly on CPU)
+timestral @ git+https://github.com/mistralai/timestral.git
