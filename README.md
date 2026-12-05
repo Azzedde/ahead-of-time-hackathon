@@ -10,7 +10,9 @@ Built at the Ahead of Time hackathon (Mistral × ClickHouse, Paris, December 202
 ## How it works
 
 ```
-LibreChat ── On-call agent / Chaos agent (Mistral, via LibreChat agents)
+LibreChat ── endpoint "Fire drill": models oncall / chaos
+   │
+chat_bridge.py + mistral_chat.py ── Mistral function calling (large: On-call, small: Chaos)
    │  MCP (streamable HTTP)
    ▼
 mcp_server.py ── incident_brief, investigate, options, band_series, propose_action,
@@ -33,7 +35,8 @@ Langfuse ── one trace per chat turn and per investigation: every LLM call, e
 - **The LLM reads, explains and decides.** It investigates with read-only SQL tools, prices the impact, compares
   roll back / scale up / leave it, and drafts a status update. A critic step can say "I'm not sure, you decide".
 - **Nothing runs without a human.** `propose_action` only records a pending decision; `approve_action` records the
-  human's verdict (set it to "Always ask" in the LibreChat agent). In a drill nothing is executed.
+  human's verdict, and the bridge refuses it unless the human's latest message approves or rejects. In a drill
+  nothing is executed.
 - **The referee is SQL.** It opens the sealed answer and scores: caught, minutes to detect, right service, right
   metric, stopped to ask, false alarms.
 
@@ -58,18 +61,18 @@ cp .env.example .env                      # add MISTRAL_API_KEY and the Langfuse
 .venv/bin/python scripts/setup_db.py      # tables + telemetry (restores from data/ if present)
 .venv/bin/python scripts/forecast_all.py --origin "2026-10-24 00:31:00" --horizon 120
 
-# 3. MCP server for the chat
+# 3. MCP server and chat bridge (two terminals)
 PYTHONPATH=src .venv/bin/python -m oncall.mcp_server      # http://127.0.0.1:8765/mcp
+PYTHONPATH=src .venv/bin/python -m oncall.chat_bridge     # http://127.0.0.1:8766/v1, models oncall and chaos
 
 # 4. LibreChat: copy librechat/librechat.yaml into your LibreChat folder, set MISTRAL_API_KEY in its .env, start it
 ```
 
-Then in LibreChat, create two agents (Agents → New agent):
+In LibreChat pick the endpoint **Fire drill**, model `chaos` to start a drill and `oncall` to investigate.
 
-| Agent | Model | Instructions | MCP tools (server `oncall`) |
-| --- | --- | --- | --- |
-| On-call | Mistral · mistral-large-latest | `prompts/oncall.md` | all ten; `approve_action` set to "Always ask"; enable Artifacts |
-| Chaos | Mistral · mistral-small-latest | `prompts/chaos.md` | `start_drill` only |
+Optional, without the bridge: build the same agents in LibreChat (Agents → New agent) on the Mistral endpoint, with
+the instructions in `prompts/` and the MCP server `oncall` (`approve_action` set to "Always ask"). We tested the
+bridge path; this one is not.
 
 ## Demo
 
@@ -129,7 +132,7 @@ Held-out backtest: forecasts made at 2026-10-24 00:31 for the next 2 hours, 78 o
 | `src/oncall/blue_team.py`, `red_team.py` | on-call agents; red agent and referee |
 | `src/oncall/llm.py` | provider switch: `llm_mistral.py` (default) or `llm_claude.py` |
 | `src/oncall/mcp_server.py` | the ten chat tools over MCP |
-| `src/oncall/chat_bridge.py` | optional: the same chat agents on Claude (`requirements-claude.txt`) |
+| `src/oncall/chat_bridge.py`, `mistral_chat.py` | the LibreChat models `oncall` and `chaos`: Mistral function calling over MCP |
 | `prompts/` | On-call and Chaos agent instructions |
 | `librechat/librechat.yaml` | LibreChat config: Mistral endpoint and the MCP server |
 | `scripts/` | setup, forecasting, batch drills, model size comparison |

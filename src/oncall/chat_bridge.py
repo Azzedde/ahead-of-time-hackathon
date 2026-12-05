@@ -1,19 +1,19 @@
-"""OpenAI-compatible chat endpoint for LibreChat, backed by Claude through the Claude Agent SDK.
+"""OpenAI-compatible chat endpoint for LibreChat: the On-call and Chaos agents with the MCP tools of mcp_server.py.
 
     python -m oncall.chat_bridge            # http://127.0.0.1:8766/v1
 
 LibreChat lists two models from it (librechat.yaml, endpoint "Fire drill"):
-  - oncall: a senior SRE teammate (Claude) with the MCP tools of mcp_server.py
+  - oncall: a senior SRE teammate with the MCP tools of mcp_server.py
   - chaos:  the red agent's front door; it can only call start_drill
 
-Why a bridge: LibreChat's own agents need an API-key provider. Claude here runs on the local Claude Code
-login (Pro/Max plan) through the Agent SDK, so the agent loop lives in this process and LibreChat is the chat UI.
+LLM_PROVIDER=mistral (default): mistral_chat.py, Mistral function calling (oncall: MISTRAL_LARGE_MODEL,
+chaos: MISTRAL_SMALL_MODEL). LLM_PROVIDER=claude: the Claude Agent SDK (requirements-claude.txt).
 
-Safety: approve_action is never auto-allowed. A permission callback lets it run only when the human's
-latest message explicitly approves or rejects; otherwise the call is denied and the agent must ask.
+Safety: approve_action runs only when the human's latest message explicitly approves or rejects;
+otherwise the call is refused and the agent must ask.
 
 Tracing: one Langfuse trace per chat turn (session = LibreChat conversation, user = LibreChat user).
-Each Claude turn is a generation; the MCP server nests its tool observations under this trace.
+Each model call is a generation; the MCP server nests its tool observations under this trace.
 """
 import json
 import os
@@ -29,8 +29,10 @@ from dotenv import load_dotenv  # noqa: E402
 
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
 
-from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, PermissionResultAllow,  # noqa: E402
-                              PermissionResultDeny, ResultMessage, StreamEvent, TextBlock, ToolUseBlock, query)
+PROVIDER = os.getenv("LLM_PROVIDER", "mistral").lower()
+if PROVIDER == "claude":
+    from claude_agent_sdk import (AssistantMessage, ClaudeAgentOptions, PermissionResultAllow,  # noqa: E402
+                                  PermissionResultDeny, ResultMessage, StreamEvent, TextBlock, ToolUseBlock, query)
 from fastapi import FastAPI, Request  # noqa: E402
 from fastapi.responses import JSONResponse, StreamingResponse  # noqa: E402
 from langfuse import get_client, propagate_attributes  # noqa: E402
@@ -109,6 +111,21 @@ async def run_turn(agent_key, body, headers):
     conv = "" if conv.startswith("{{") else conv
     user_id = headers.get("x-librechat-user-id") or ""
     user_id = "" if user_id.startswith("{{") else user_id
+
+    if PROVIDER == "mistral":
+        from oncall import mistral_chat
+        history = [{"role": m["role"], "content": _text(m)} for m in msgs if m.get("role") in ("user", "assistant")]
+        otel_token = otel_context.attach(otel_context.Context())
+        try:
+            async for piece in mistral_chat.run_turn(agent_key, agent, history, user_text, MCP_URL, APPROVAL_RE,
+                                                     conv, user_id):
+                yield piece
+        except Exception as exc:
+            yield f"\n\n**Agent error:** {type(exc).__name__}: {exc}"
+        finally:
+            otel_context.detach(otel_token)
+        return
+
     session_key = f"{agent_key}:{conv}" if conv else ""
     resume = _load_sessions().get(session_key) if session_key else None
 
